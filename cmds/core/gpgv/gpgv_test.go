@@ -1,10 +1,11 @@
 // Copyright 2016-2017 the u-root Authors. All rights reserved
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
-package main
+package gpgv
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	"github.com/u-root/u-root/pkg/core"
 )
 
 func TestRunGPGV(t *testing.T) {
@@ -103,10 +105,24 @@ func TestRunGPGV(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
+			ioEnv := core.IO{
+				Stdout: &buf,
+				Stderr: &buf,
+			}
+			var args []string
+			if tt.keyfile != "" {
+				args = append(args, tt.keyfile)
+			}
+			if tt.sigfile != "" {
+				args = append(args, tt.sigfile)
+			}
+			if tt.datafile != "" {
+				args = append(args, tt.datafile)
+			}
 
-			if err := runGPGV(&buf, tt.keyfile, tt.sigfile, tt.datafile); !errors.Is(err, tt.wantErr) {
-				if !strings.Contains(err.Error(), tt.wantErr.Error()) {
-					t.Errorf("runGPGV(&buf, verbose, args):= %q, want %q", err, tt.wantErr)
+			if err := run(context.Background(), ioEnv, args...); !errors.Is(err, tt.wantErr) {
+				if err == nil || tt.wantErr == nil || !strings.Contains(err.Error(), tt.wantErr.Error()) {
+					t.Errorf("run(%v):= %q, want %q", args, err, tt.wantErr)
 				}
 			}
 		})
@@ -174,7 +190,8 @@ func TestRunGPGVRejectsCertification(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := runGPGV(&buf, "testdata/key.pub", sigfile, datafile); !errors.Is(err, errNotDetachedSig) {
-		t.Errorf("runGPGV with certification sig = %v (output %q), want %v", err, buf.String(), errNotDetachedSig)
+	ioEnv := core.IO{Stdout: &buf, Stderr: &buf}
+	if err := run(context.Background(), ioEnv, "testdata/key.pub", sigfile, datafile); !errors.Is(err, errNotDetachedSig) {
+		t.Errorf("run with certification sig = %v (output %q), want %v", err, buf.String(), errNotDetachedSig)
 	}
 }

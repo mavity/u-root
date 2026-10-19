@@ -2,33 +2,39 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package main
+package gzipcmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/u-root/u-root/pkg/core"
 )
 
 func TestGZIPSmoke(t *testing.T) {
 	dir := t.TempDir()
-	filePath := dir + "/file.txt"
+	filePath := filepath.Join(dir, "file.txt")
 	wantContent := []byte("test file's content\nsecond line")
 	err := os.WriteFile(filePath, wantContent, 0o644)
 	if err != nil {
 		t.Fatalf("os.WriteFile(%v, %v, 0o644) = %v, want nil", filePath, string(wantContent), err)
 	}
 
-	err = run([]string{"-9", "-b", "128", "-p", "1", filePath})
+	ioEnv := core.IO{Stdout: io.Discard, Stderr: io.Discard, Dir: dir}
+
+	err = run(context.Background(), ioEnv, "gzip", "-9", "-b", "128", "-p", "1", "file.txt")
 	if err != nil {
-		t.Fatalf("run(%v) = %v, want nil", []string{dir + "/file.txt"}, err)
+		t.Fatalf("run(gzip) = %v, want nil", err)
 	}
 
-	err = run([]string{"-d", filePath + ".gz"})
+	err = run(context.Background(), ioEnv, "gzip", "-d", "file.txt.gz")
 	if err != nil {
-		t.Fatalf("run(%v) = %v, want nil", []string{dir + "/file.txt.gz"}, err)
+		t.Fatalf("run(gzip -d) = %v, want nil", err)
 	}
 
 	content, err := os.ReadFile(filePath)
@@ -47,7 +53,8 @@ func TestGZIPExistingOutput(t *testing.T) {
 	if err := os.WriteFile(in, []byte("content"), 0o644); err != nil {
 		t.Fatalf("os.WriteFile(%v) = %v, want nil", in, err)
 	}
-	if err := run([]string{in}); err != nil {
+	ioEnv := core.IO{Stdout: io.Discard, Stderr: io.Discard, Dir: dir}
+	if err := run(context.Background(), ioEnv, "gzip", in); err != nil {
 		t.Fatalf("run(%v) = %v, want nil", []string{in}, err)
 	}
 
@@ -57,7 +64,7 @@ func TestGZIPExistingOutput(t *testing.T) {
 		t.Fatalf("os.Symlink(%v, %v) = %v, want nil", target, in, err)
 	}
 	args := []string{"-d", in + ".gz"}
-	if err := run(args); err != nil {
+	if err := run(context.Background(), ioEnv, "gzip", args...); err != nil {
 		t.Fatalf("run(%v) = %v, want nil", args, err)
 	}
 	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
@@ -75,7 +82,7 @@ func TestGZIPExistingOutput(t *testing.T) {
 		t.Fatalf("os.Mkdir(%v) = %v, want nil", in, err)
 	}
 	args = []string{"-d", "-f", in + ".gz"}
-	if err := run(args); err != nil {
+	if err := run(context.Background(), ioEnv, "gzip", args...); err != nil {
 		t.Fatalf("run(%v) = %v, want nil", args, err)
 	}
 	if _, err := os.Stat(in + ".gz"); err != nil {

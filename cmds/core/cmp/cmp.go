@@ -31,10 +31,11 @@
 // Files are different: difference info on stdout (none with -s), ErrDiffer
 // One file is a prefix of the other: "cmp: EOF on FILE" on stderr, ErrDiffer
 // Files are same: no output, no error
-package main
+package cmp
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -42,6 +43,8 @@ import (
 	"os"
 
 	"github.com/rck/unit"
+	"github.com/u-root/u-root/pkg/core"
+	"github.com/u-root/u-root/pkg/uroot/unixflag"
 )
 
 const (
@@ -49,33 +52,25 @@ const (
 )
 
 var (
-	long   = flag.Bool("l", false, "print the byte number (decimal) and the differing bytes (hexadecimal) for each difference")
-	line   = flag.Bool("L", false, "print the line number of the first differing byte")
-	silent = flag.Bool("s", false, "print nothing for differing files, but set the exit status")
-
 	ErrArgCount  = errors.New("arg count")
 	ErrBadOffset = errors.New("bad offset")
 	ErrDiffer    = errors.New("files differ")
 )
 
-func readFileOrStdin(stdin *os.File, name string) (*os.File, error) {
-	var f *os.File
-	var err error
-
+func readFileOrStdin(ioEnv core.IO, name string) (io.Reader, io.Closer, int64, error) {
 	if name == "-" {
-		f = stdin
-	} else {
-		f, err = os.Open(name)
+		return ioEnv.Stdin, nil, 0, nil
 	}
-
-	return f, err
+	resolved := ioEnv.ResolvePath(name)
+	f, err := os.Open(resolved)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return f, f, 0, nil
 }
 
-func cmp(stdout, stderr io.Writer, long, line, silent bool, args ...string) error {
+func runCmp(ctx context.Context, ioEnv core.IO, long, line, silent bool, args ...string) error {
 	var offset [2]int64
-	var f *os.File
-	var err error
-
 	cmpUnits := unit.DefaultUnits
 
 	off, err := unit.NewUnit(cmpUnits)
@@ -88,46 +83,69 @@ func cmp(stdout, stderr io.Writer, long, line, silent bool, args ...string) erro
 	case 2:
 	case 3:
 		if v, err = off.ValueFromString(args[2]); err != nil {
-			fmt.Fprintf(stderr, "bad offset1: %s: %v", args[2], err)
+			if ioEnv.Stderr != nil {
+				fmt.Fprintf(ioEnv.Stderr, "bad offset1: %s: %v", args[2], err)
+			}
 			return fmt.Errorf("%w:%w", err, ErrBadOffset)
 		}
 		offset[0] = v.Value
 	case 4:
 		if v, err = off.ValueFromString(args[2]); err != nil {
-			fmt.Fprintf(stderr, "bad offset1: %s: %v", args[2], err)
+			if ioEnv.Stderr != nil {
+				fmt.Fprintf(ioEnv.Stderr, "bad offset1: %s: %v", args[2], err)
+			}
 			return fmt.Errorf("%w:%w", err, ErrBadOffset)
 		}
 		offset[0] = v.Value
 
 		if v, err = off.ValueFromString(args[3]); err != nil {
-			fmt.Fprintf(stderr, "bad offset2: %s: %v", args[3], err)
+			if ioEnv.Stderr != nil {
+				fmt.Fprintf(ioEnv.Stderr, "bad offset2: %s: %v", args[3], err)
+			}
 			return fmt.Errorf("%w:%w", err, ErrBadOffset)
 		}
 		offset[1] = v.Value
 	default:
-		fmt.Fprint(stderr, usage)
+		if ioEnv.Stderr != nil {
+			fmt.Fprint(ioEnv.Stderr, usage)
+		}
 		return ErrArgCount
 	}
 
-	c := make([]io.Reader, 2)
-
-	for i := range 2 {
-		if f, err = readFileOrStdin(os.Stdin, args[i]); err != nil {
+	readers := make([]io.Reader, 2)
+	for i := 0; i < 2; i++ {
+		r, cl, _, err := readFileOrStdin(ioEnv, args[i])
+		if err != nil {
 			return fmt.Errorf("failed to open %s: %w", args[i], err)
 		}
-		if _, err := f.Seek(offset[i], 0); err != nil {
-			return fmt.Errorf("%w:%w", err, ErrBadOffset)
+		if cl != nil {
+			defer cl.Close()
 		}
-		c[i] = bufio.NewReader(f)
+		if seeker, ok := r.(io.Seeker); ok {
+			if _, err := seeker.Seek(offset[i], io.SeekStart); err != nil {
+				return fmt.Errorf("%w:%w", err, ErrBadOffset)
+			}
+		} else if offset[i] > 0 {
+			if _, err := io.CopyN(io.Discard, r, offset[i]); err != nil {
+				return fmt.Errorf("%w:%w", err, ErrBadOffset)
+			}
+		}
+		readers[i] = bufio.NewReader(r)
 	}
 
 	lineno, charno := int64(1), int64(1)
 	differ := false
 
 	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
 		var b [2]byte
-		_, err1 := c[0].Read(b[:1])
-		_, err2 := c[1].Read(b[1:2])
+		_, err1 := readers[0].Read(b[:1])
+		_, err2 := readers[1].Read(b[1:2])
 
 		if err1 != nil || err2 != nil {
 			if err1 == io.EOF && err2 == io.EOF {
@@ -138,7 +156,9 @@ func cmp(stdout, stderr io.Writer, long, line, silent bool, args ...string) erro
 			}
 			for i, err := range []error{err1, err2} {
 				if err != nil && err != io.EOF {
-					fmt.Fprintf(stderr, "%s:%v", args[i], err)
+					if ioEnv.Stderr != nil {
+						fmt.Fprintf(ioEnv.Stderr, "%s:%v", args[i], err)
+					}
 					return err
 				}
 			}
@@ -147,8 +167,8 @@ func cmp(stdout, stderr io.Writer, long, line, silent bool, args ...string) erro
 			if err2 == io.EOF {
 				short = args[1]
 			}
-			if !silent {
-				fmt.Fprintf(stderr, "cmp: EOF on %s\n", short)
+			if !silent && ioEnv.Stderr != nil {
+				fmt.Fprintf(ioEnv.Stderr, "cmp: EOF on %s\n", short)
 			}
 			return ErrDiffer
 		}
@@ -160,13 +180,19 @@ func cmp(stdout, stderr io.Writer, long, line, silent bool, args ...string) erro
 				return ErrDiffer
 			}
 			if line {
-				fmt.Fprintf(stdout, "%s %s: char %d line %d\n", args[0], args[1], charno, lineno)
+				if ioEnv.Stdout != nil {
+					fmt.Fprintf(ioEnv.Stdout, "%s %s: char %d line %d\n", args[0], args[1], charno, lineno)
+				}
 				return ErrDiffer
 			}
 			if long {
-				fmt.Fprintf(stdout, "%8d %#.2o %#.2o\n", charno, b1, b2)
+				if ioEnv.Stdout != nil {
+					fmt.Fprintf(ioEnv.Stdout, "%8d %#.2o %#.2o\n", charno, b1, b2)
+				}
 			} else {
-				fmt.Fprintf(stdout, "%s %s: char %d\n", args[0], args[1], charno)
+				if ioEnv.Stdout != nil {
+					fmt.Fprintf(ioEnv.Stdout, "%s %s: char %d\n", args[0], args[1], charno)
+				}
 				return ErrDiffer
 			}
 		}
@@ -188,7 +214,46 @@ func exitCode(err error) int {
 	return 2
 }
 
-func main() {
-	flag.Parse()
-	os.Exit(exitCode(cmp(os.Stdout, os.Stderr, *long, *line, *silent, flag.Args()...)))
+// cmp provides backward compatibility for unit tests.
+func cmp(stdout, stderr io.Writer, long, line, silent bool, args ...string) error {
+	ioEnv := core.IO{
+		Stdin:  os.Stdin,
+		Stdout: stdout,
+		Stderr: stderr,
+	}
+	return runCmp(context.Background(), ioEnv, long, line, silent, args...)
+}
+
+// Main runs the cmp command.
+func Main(ctx context.Context, ioEnv core.IO, args ...string) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(ioEnv.Stderr, "cmp: internal panic: %v\n", r)
+			code = 2
+		}
+	}()
+
+	var (
+		long   bool
+		line   bool
+		silent bool
+	)
+	fs := flag.NewFlagSet("cmp", flag.ContinueOnError)
+	fs.SetOutput(ioEnv.Stderr)
+	fs.BoolVar(&long, "l", false, "print the byte number (decimal) and the differing bytes (hexadecimal) for each difference")
+	fs.BoolVar(&line, "L", false, "print the line number of the first differing byte")
+	fs.BoolVar(&silent, "s", false, "print nothing for differing files, but set the exit status")
+
+	if err := fs.Parse(unixflag.ArgsToGoArgs(args)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+
+	err := runCmp(ctx, ioEnv, long, line, silent, fs.Args()...)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return 130
+	}
+	return exitCode(err)
 }

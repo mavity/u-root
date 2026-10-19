@@ -1,9 +1,9 @@
 // Copyright 2021 the u-root Authors. All rights reserved
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
-//go:build (!tinygo || tinygo.enable) && !plan9
+//go:build (!tinygo || tinygo.enable) && !plan9 && !goshsmall && !wasip1
 
-package main
+package gosh
 
 import (
 	"os"
@@ -20,7 +20,7 @@ func TestAutocomplete(t *testing.T) {
 	p := t.TempDir()
 	os.WriteFile(filepath.Join(p, "echo"), nil, 0o777)
 	os.WriteFile(filepath.Join(p, "cat"), nil, 0o777)
-	t.Setenv("PATH", p+":"+t.TempDir())
+	t.Setenv("PATH", p+string(filepath.ListSeparator)+t.TempDir())
 
 	dir2Files := t.TempDir()
 	os.WriteFile(filepath.Join(dir2Files, "foo.txt"), nil, 0o777)

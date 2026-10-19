@@ -2,12 +2,13 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build !plan9
+//go:build !plan9 && !windows
 
-package main
+package cpiocmd
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/u-root/u-root/pkg/core"
 	"github.com/u-root/u-root/pkg/cpio"
 )
 
@@ -119,7 +121,7 @@ func TestHardLinkEscape(t *testing.T) {
 			// afterwards and fails the test if it is ever made parallel.
 			t.Chdir(extractDir)
 
-			if err := run([]string{"i"}, f, &bytes.Buffer{}, false, "newc"); err == nil {
+			if err := run(context.Background(), core.IO{Stdin: f, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Dir: extractDir}, "i"); err == nil {
 				t.Errorf("run(i) = nil, want error for escaping hard link")
 			}
 
