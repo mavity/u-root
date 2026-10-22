@@ -6,11 +6,14 @@ package cmp
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/u-root/u-root/pkg/core"
 )
 
 func TestCmp(t *testing.T) {
@@ -192,5 +195,45 @@ func TestExitCode(t *testing.T) {
 		if got := exitCode(tt.err); got != tt.want {
 			t.Errorf("exitCode(%v) = %d; want %d", tt.err, got, tt.want)
 		}
+	}
+}
+
+func TestMainByteLimitAndLengthDifference(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "first")
+	second := filepath.Join(dir, "second")
+	if err := os.WriteFile(first, []byte("same"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("same-and-longer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Main(context.Background(), core.IO{
+		Stdout: &stdout,
+		Stderr: &stderr,
+	}, "-n", "3", first, second)
+	if code != 0 {
+		t.Fatalf("cmp equal prefix exit code = %d, want 0; stderr = %q", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Main(context.Background(), core.IO{
+		Stdout: &stdout,
+		Stderr: &stderr,
+	}, first, second)
+	if code != 1 {
+		t.Fatalf("cmp different lengths exit code = %d, want 1; stderr = %q", code, stderr.String())
+	}
+
+	stdout.Reset()
+	code = Main(context.Background(), core.IO{
+		Stdout: &stdout,
+		Stderr: &stderr,
+	}, "-n", "0", first, second)
+	if code != 0 {
+		t.Fatalf("cmp zero-byte limit exit code = %d, want 0; stderr = %q", code, stderr.String())
 	}
 }
