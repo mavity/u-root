@@ -1,6 +1,6 @@
 module github.com/u-root/u-root
 
-go 1.27.0
+go 1.27.1
 
 require (
 	github.com/Netflix/go-expect v0.0.0-20220104043353-73e0943537d2
@@ -61,6 +61,7 @@ require (
 	golang.org/x/text v0.43.0
 	golang.org/x/tools v0.52.0
 	gopkg.in/yaml.v2 v2.4.0
+	mohabbat v0.0.0
 	mvdan.cc/sh/v3 v3.11.0
 	pack.ag/tftp v1.0.1-0.20181129014014-07909dfbde3c
 )
@@ -124,3 +125,5 @@ retract (
 	// Published v1 too early (before migrating to go modules)
 	[v1.0.0, v1.0.1]
 )
+
+replace mohabbat => ..
