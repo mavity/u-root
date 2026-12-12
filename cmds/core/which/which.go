@@ -20,20 +20,44 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/u-root/u-root/pkg/core"
 	"github.com/u-root/u-root/pkg/uroot/unixflag"
 )
 
-func findExecutable(p, name string) (string, bool) {
+func windowsExtensions(ioEnv core.IO) []string {
+	if ioEnv.LookupEnv != nil {
+		if pathext, ok := ioEnv.LookupEnv("PATHEXT"); ok && pathext != "" {
+			var exts []string
+			for _, ext := range strings.Split(pathext, ";") {
+				ext = strings.TrimSpace(ext)
+				if ext == "" {
+					continue
+				}
+				if ext[0] != '.' {
+					ext = "." + ext
+				}
+				exts = append(exts, strings.ToLower(ext))
+			}
+			if len(exts) > 0 {
+				return exts
+			}
+		}
+	}
+	return []string{".exe", ".cmd", ".bat", ".com"}
+}
+
+func findExecutable(ioEnv core.IO, p, name string) (string, bool) {
 	target := filepath.Join(p, name)
 	if canExecute(target) {
 		return target, true
 	}
-	if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
-		for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
+	if (runtime.GOOS == "windows" || os.PathListSeparator == ';') && filepath.Ext(name) == "" {
+		for _, ext := range windowsExtensions(ioEnv) {
 			withExt := target + ext
 			if canExecute(withExt) {
 				return withExt, true
@@ -82,7 +106,7 @@ func run(ctx context.Context, ioEnv core.IO, args ...string) error {
 			}
 		}
 		for _, dir := range paths {
-			if execPath, ok := findExecutable(dir, name); ok {
+			if execPath, ok := findExecutable(ioEnv, dir, name); ok {
 				foundOne = true
 				fmt.Fprintln(ioEnv.Stdout, execPath)
 				if !allPaths {
