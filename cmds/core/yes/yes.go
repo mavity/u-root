@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -63,7 +64,7 @@ func Main(ctx context.Context, ioEnv core.IO, args ...string) (exitCode int) {
 	}
 	outLine := []byte(line + "\n")
 
-	for {
+	for i := 0; ; i++ {
 		select {
 		case <-ctx.Done():
 			return 130
@@ -78,6 +79,10 @@ func Main(ctx context.Context, ioEnv core.IO, args ...string) (exitCode int) {
 			}
 			fmt.Fprintf(ioEnv.Stderr, "yes: %v\n", err)
 			return 1
+		}
+		// Yield periodically so cooperative schedulers (e.g. wasip1) can fire cancellation timers.
+		if i&0xff == 0xff {
+			runtime.Gosched()
 		}
 	}
 }
