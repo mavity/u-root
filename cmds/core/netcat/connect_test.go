@@ -688,6 +688,7 @@ func TestWriteToRemote(t *testing.T) {
 		{
 			name:       "long delay",
 			input:      "hello\nworld",
+			eol:        []byte("\n"),
 			delay:      500 * time.Millisecond,
 			expectHang: true,
 		},
@@ -762,6 +763,12 @@ func TestScanWithCustomEOL(t *testing.T) {
 			input:    "Ends with EOL#EOL#",
 			eol:      "#EOL#",
 			expected: []string{"Ends with EOL"},
+		},
+		{
+			name:     "Empty EOL",
+			input:    "hello world",
+			eol:      "",
+			expected: []string{"hello world"},
 		},
 	}
 

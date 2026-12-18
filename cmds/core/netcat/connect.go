@@ -308,8 +308,10 @@ func ScanWithCustomEOL(eol string) bufio.SplitFunc {
 			return 0, nil, nil
 		}
 
-		if i := bytes.Index(data, []byte(eol)); i >= 0 {
-			return i + len(eol), data[0:i], nil
+		if len(eol) > 0 {
+			if i := bytes.Index(data, []byte(eol)); i >= 0 {
+				return i + len(eol), data[0:i], nil
+			}
 		}
 
 		if atEOF {
