@@ -441,6 +441,11 @@ func (c *cmd) listenForConnections(output io.WriteCloser, listener net.Listener,
 	return c.acceptSingle(output, listener)
 }
 
+var (
+	lookupAddr = net.LookupAddr
+	lookupHost = net.LookupHost
+)
+
 // parseRemoteAddr parses the remote address of a connection and returns a list of possible addresses.
 // For UNIX sockets, the returned address is the path to the socket file.
 // For TCP and UDP sockets, the remote addresses are combinations of IP address and port and any domain name.
@@ -462,12 +467,12 @@ func parseRemoteAddr(socketType netcat.SocketType, remoteAddr string) []string {
 		}
 
 		// Perform a reverse lookup to get the domain names associated with the host.
-		names, err := net.LookupAddr(host)
+		names, err := lookupAddr(host)
 		if err != nil {
 			log.Printf("failed to resolve host address: %v", err)
 		}
 
-		return append(addresses, confirmedNames(host, names, net.LookupHost)...)
+		return append(addresses, confirmedNames(host, names, lookupHost)...)
 	case netcat.SOCKET_TYPE_NONE:
 		log.Printf("socket type not set, using remote address as is")
 	case netcat.SOCKET_TYPE_SCTP, netcat.SOCKET_TYPE_VSOCK, netcat.SOCKET_TYPE_UDP_VSOCK:

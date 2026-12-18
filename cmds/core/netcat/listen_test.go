@@ -307,6 +307,14 @@ func (m *MockConn) Write(b []byte) (int, error) {
 
 // Do not set testLimit higher than the number of mockConns or else the function will run indefinitely waiting for more connections
 func TestListenForConnections(t *testing.T) {
+	origLookupAddr, origLookupHost := lookupAddr, lookupHost
+	lookupAddr = func(string) ([]string, error) { return nil, nil }
+	lookupHost = func(string) ([]string, error) { return nil, nil }
+	t.Cleanup(func() {
+		lookupAddr = origLookupAddr
+		lookupHost = origLookupHost
+	})
+
 	partialData := "partial data"
 	tests := []struct {
 		name           string
@@ -725,9 +733,21 @@ func TestWriteFromListenerToConnection(t *testing.T) {
 				t.Fatalf("Expected error: %v, got: %v", tt.expectError, err != nil)
 			}
 
-			// Sleep for a while to allow the goroutine to write to the connection
-			// This is necessary because the write is done in a goroutine which cannot be waited on
-			time.Sleep(1 * time.Second)
+			// Poll briefly for the background goroutine to write to the connection.
+			deadline := time.Now().Add(1 * time.Second)
+			for time.Now().Before(deadline) {
+				allMatched := true
+				for _, conn := range tt.mockConns {
+					if conn.Output.String() != tt.expectedOutput {
+						allMatched = false
+						break
+					}
+				}
+				if allMatched {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
 
 			for _, conn := range tt.mockConns {
 				if conn.Output.String() != tt.expectedOutput {
